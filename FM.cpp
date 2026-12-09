@@ -116,11 +116,6 @@ void CFM::repeaterSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
     bool inputExt = m_inputExtRB.getSample(currentExtSample);//always consume the external input data so it does not overflow
     inputExt = inputExt && m_extEnabled;
 
-// #if 0
-//     if (inputExt)
-//       currentExtSample = m_usFilterStage3.filter(m_usFilterStage2.filter(m_usFilterStage1.filter(currentExtSample)));
-// #endif
-
     switch (m_accessMode) {
       case 0U:
         if (!inputExt && !cos && modem.m_modemState != MMDVM_STATE::FM)
@@ -201,9 +196,8 @@ void CFM::repeaterSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
       if (m_state == FM_STATE::RELAYING_RF || m_state == FM_STATE::KERCHUNK_RF || m_state == FM_STATE::RELAYING_EXT || m_state == FM_STATE::KERCHUNK_EXT) {
         currentSample = m_blanking.process(currentSample);
         if (m_extEnabled && (m_state == FM_STATE::RELAYING_RF || m_state == FM_STATE::KERCHUNK_RF)) {
-          q15_t dsSample = m_rfRXFilter.filter(currentSample);
-          // q15_t dsSample = m_dsFilter.filter(currentSample);
-          m_downSampler.addSample(dsSample);
+          q15_t rxSample = m_rfRXFilter.filter(currentSample);
+          m_downSampler.addSample(rxSample);
         }
 
         currentSample = q15_t(__SSAT(q31_t(currentSample) * currentBoost, 16));
@@ -215,9 +209,8 @@ void CFM::repeaterSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
           currentSample = q15_t(__SSAT(q31_t(currentSample) * currentBoost, 16));
         } else {
           if (m_extEnabled && (m_state == FM_STATE::RELAYING_RF || m_state == FM_STATE::KERCHUNK_RF)) {
-            q15_t dsSample = m_rfRXFilter.filter(currentSample);
-            // q15_t dsSample = m_dsFilter.filter(currentSample);
-            m_downSampler.addSample(dsSample);
+            q15_t rxSample = m_rfRXFilter.filter(currentSample);
+            m_downSampler.addSample(rxSample);
           }
           continue;
         }
@@ -238,7 +231,6 @@ void CFM::repeaterSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
 
     // apply filter, with 9dB(3x) gain for the upsampler loss
     currentSample = m_rfTXFilter.filter(currentSample);
-    // currentSample = m_filter.filter(currentSample);
 
     if (!m_callsign.isRunning() && !m_rfAck.isRunning() && !m_extAck.isRunning())
       currentSample += m_timeoutTone.getAudio();
@@ -264,9 +256,6 @@ void CFM::linkSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
   for (; i < length; i++) {
     bool cos = m_squelch.process(rssi[i]);
 
-    // ARMv7-M has hardware integer division 
-    // q15_t currentRFSample =  q15_t((q31_t(samples[i]) << 8) / m_rxLevel);
-    // q15_t currentRFSample = __SSAT(q31_t(samples[i]) << 2, 16);
     // Apply rxLevel(1.0 by default)
     q31_t samp1 = q31_t(samples[i]) * m_rxLevel;
     q15_t currentRFSample = q15_t(__SSAT((samp1 >> 15), 16));
@@ -277,11 +266,6 @@ void CFM::linkSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
     q15_t currentExtSample = 0;
     bool inputExt    = m_inputExtRB.getSample(currentExtSample);//always consume the external input data so it does not overflow
     inputExt = inputExt && m_extEnabled;
-
-// #if 0
-//     if (inputExt)
-//       currentExtSample = m_usFilterStage3.filter(m_usFilterStage2.filter(m_usFilterStage1.filter(currentExtSample)));
-// #endif
 
     switch (m_accessMode) {
       case 0U:
@@ -350,9 +334,8 @@ void CFM::linkSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
 
     if (m_rfSignal && m_extEnabled) {
       q15_t rxSample = m_blanking.process(currentRFSample);
-      q15_t dsSample = m_rfRXFilter.filter(rxSample);
-      // q15_t dsSample = m_dsFilter.filter(currentSample);
-      m_downSampler.addSample(dsSample);
+      rxSample = m_rfRXFilter.filter(rxSample);
+      m_downSampler.addSample(rxSample);
     }
 
     if (!m_extSignal)
@@ -361,7 +344,6 @@ void CFM::linkSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
     // txSample is 12bit [-2048,2048)
     q15_t txSample = q15_t(__SSAT(q31_t(currentExtSample) * m_extAudioBoost, 16));
     txSample = m_rfTXFilter.filter(txSample);
-    // txSample = m_filter.filter(txSample);
 
     // Apply the CTCSS(16bit) level, 20% by default
     txSample += m_ctcssTX.getAudio(m_reverseTimer.isRunning());
