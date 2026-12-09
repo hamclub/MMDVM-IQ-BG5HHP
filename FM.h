@@ -34,7 +34,7 @@
 #include "FMKeyer.h"
 #include "FMTimer.h"
 #include "RingBuffer.h"
-#include "FMDirectForm1.h"
+#include "FMBandpass.h"
 #include "FMDownSampler.h"
 #include "FMUpSampler.h"
 #include "FMSquelch.h"
@@ -101,6 +101,8 @@ private:
   bool                 m_needReverse;
   CBiquadCascadeFilter *m_rxFilter;
   CBiquadCascadeFilter *m_txFilter;
+  // CFMBandpass          m_filter;
+  // CFMBandpass          m_dsFilter; // anti-alias filter for the downsampler
   CFMBlanking          m_blanking;
   uint8_t              m_accessMode;
   bool                 m_linkMode;
