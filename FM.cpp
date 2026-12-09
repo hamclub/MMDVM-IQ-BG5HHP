@@ -77,7 +77,7 @@ m_rssiCount(0U)
   m_extGapTimer.setTimeout(0U, FM_LINK_EXT_GAP_MS);
 
   m_rfRXFilter.init(0.f);
-  m_rfTXFilter.init(8.f);
+  m_rfTXFilter.init(9.f);
 
   insertDelay(100U);
 }
