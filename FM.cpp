@@ -54,10 +54,8 @@ m_hangTimer(),
 m_reverseTimer(),
 m_extGapTimer(),
 m_needReverse(false),
-m_rxFilter(nullptr),
-m_txFilter(nullptr),
-// m_filter(),
-// m_dsFilter(),
+m_rfTXFilter(),
+m_rfRXFilter(),
 m_blanking(),
 m_accessMode(1U),
 m_linkMode(false),
@@ -78,40 +76,10 @@ m_rssiCount(0U)
   m_reverseTimer.setTimeout(0U, 150U);
   m_extGapTimer.setTimeout(0U, FM_LINK_EXT_GAP_MS);
 
-  //
-  // Bandpass Filter
-  //
-  const float fm_bandpass_cheby_coeffs_24k_origin[] = 
-  {
-      0.022094727, 0.044189453, 0.022094727, 1.156463623, -0.651611328,
-      1.0, 0, -1.0, 1.536224365, -0.581420898,
-      1.0, -2.0, 1.0, 1.955413818, -0.960083008
-  };
-
-  // --- 5th order low pass filter(elliptic) for modem 24khz/8khz resampler
-  // --  low_pass=3000, low_stop=3400, atten=60, fs=2400hz
-  const float fm_lowpass_elliptic_coeffs_3000_24k_5stages[] = 
-  {
-    0.1492353666f,  -0.0206766934f,   0.1492353666f,   0.7222059602f,  -0.0000000000f, // Stage 0
-    0.0982330322f,   0.0982330322f,   0.0000000000f,   1.4286012985f,  -0.6250673630f, // Stage 1
-    0.4100695766f,  -0.4205254015f,   0.4100695766f,   1.4025396234f,  -0.8021533750f, // Stage 2
-    0.7085861817f,  -0.8872034893f,   0.7085861817f,   1.3890781041f,  -0.9190469782f, // Stage 3
-    0.8560649391f,  -1.1261360211f,   0.8560649391f,   1.3930387262f,  -0.9790325782f, // Stage 4
-  };
-
-  // m_rxFilter = new CBiquadCascadeFilter(fm_bandpass_cheby_coeffs_24k_origin, 3, 5);
-  m_rxFilter = new CBiquadCascadeFilter(fm_lowpass_elliptic_coeffs_3000_24k_5stages, 5, 5);
-
-  // m_txFilter = new CBiquadCascadeFilter(fm_bandpass_cheby_coeffs_24k_origin, 3, 5, 9.0f);
-  m_txFilter = new CBiquadCascadeFilter(fm_lowpass_elliptic_coeffs_3000_24k_5stages, 5, 5, 9.0f);
+  m_rfRXFilter.init(0.f);
+  m_rfTXFilter.init(8.f);
 
   insertDelay(100U);
-}
-
-CFM::~CFM()
-{
-  delete m_rxFilter;
-  delete m_txFilter;
 }
 
 void CFM::samples(q15_t* samples, const uint16_t* rssi, uint8_t length)
@@ -233,7 +201,7 @@ void CFM::repeaterSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
       if (m_state == FM_STATE::RELAYING_RF || m_state == FM_STATE::KERCHUNK_RF || m_state == FM_STATE::RELAYING_EXT || m_state == FM_STATE::KERCHUNK_EXT) {
         currentSample = m_blanking.process(currentSample);
         if (m_extEnabled && (m_state == FM_STATE::RELAYING_RF || m_state == FM_STATE::KERCHUNK_RF)) {
-          q15_t dsSample = applyRXFilter(currentSample);
+          q15_t dsSample = m_rfRXFilter.filter(currentSample);
           // q15_t dsSample = m_dsFilter.filter(currentSample);
           m_downSampler.addSample(dsSample);
         }
@@ -247,7 +215,7 @@ void CFM::repeaterSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
           currentSample = q15_t(__SSAT(q31_t(currentSample) * currentBoost, 16));
         } else {
           if (m_extEnabled && (m_state == FM_STATE::RELAYING_RF || m_state == FM_STATE::KERCHUNK_RF)) {
-            q15_t dsSample = applyRXFilter(currentSample);
+            q15_t dsSample = m_rfRXFilter.filter(currentSample);
             // q15_t dsSample = m_dsFilter.filter(currentSample);
             m_downSampler.addSample(dsSample);
           }
@@ -269,7 +237,7 @@ void CFM::repeaterSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
     }
 
     // apply filter, with 9dB(3x) gain for the upsampler loss
-    currentSample = applyTXFilter(currentSample);
+    currentSample = m_rfTXFilter.filter(currentSample);
     // currentSample = m_filter.filter(currentSample);
 
     if (!m_callsign.isRunning() && !m_rfAck.isRunning() && !m_extAck.isRunning())
@@ -382,7 +350,7 @@ void CFM::linkSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
 
     if (m_rfSignal && m_extEnabled) {
       q15_t rxSample = m_blanking.process(currentRFSample);
-      q15_t dsSample = applyRXFilter(rxSample);
+      q15_t dsSample = m_rfRXFilter.filter(rxSample);
       // q15_t dsSample = m_dsFilter.filter(currentSample);
       m_downSampler.addSample(dsSample);
     }
@@ -392,7 +360,7 @@ void CFM::linkSamples(q15_t* samples, const uint16_t* rssi, uint8_t length)
 
     // txSample is 12bit [-2048,2048)
     q15_t txSample = q15_t(__SSAT(q31_t(currentExtSample) * m_extAudioBoost, 16));
-    txSample = applyTXFilter(txSample);
+    txSample = m_rfTXFilter.filter(txSample);
     // txSample = m_filter.filter(txSample);
 
     // Apply the CTCSS(16bit) level, 20% by default
@@ -466,11 +434,10 @@ void CFM::reset()
   m_inputExtRB.reset();
 
   m_downSampler.reset();
-  // m_dsFilter.reset();
   m_squelch.reset();
 
-  resetRXFilter();
-  resetTXFilter();
+  m_rfRXFilter.reset();
+  m_rfTXFilter.reset();
 
   m_needReverse = false;
   m_rfSignal    = false;
@@ -710,7 +677,7 @@ void CFM::listeningStateDuplex(bool validRFSignal, bool validExtSignal)
       m_rssiAccum = 0U;
       m_rssiCount = 0U;
 
-      resetRXFilter();
+      m_rfRXFilter.reset();
 
       if (m_callsignAtStart)
         sendCallsign();
@@ -785,7 +752,7 @@ void CFM::kerchunkRFStateDuplex(bool validSignal)
       m_rssiAccum = 0U;
       m_rssiCount = 0U;
 
-      resetRXFilter();
+      m_rfRXFilter.reset();
 
       m_kerchunkTimer.stop();
       if (m_callsignAtStart && m_callsignAtLatch) {
@@ -798,8 +765,7 @@ void CFM::kerchunkRFStateDuplex(bool validSignal)
     m_state = FM_STATE::LISTENING;
     getSerial().writeFMStatus(static_cast<uint8_t>(m_state));
 
-    if (m_rxFilter)
-      m_rxFilter->reset();
+    m_rfRXFilter.reset();
 
     m_kerchunkTimer.stop();
     m_timeoutTimer.stop();
@@ -821,7 +787,7 @@ void CFM::relayingRFStateDuplex(bool validSignal)
       m_rssiAccum = 0U;
       m_rssiCount = 0U;
 
-      resetRXFilter();
+      m_rfRXFilter.reset();
     }
 
     if (m_timeoutTimer.isRunning() && m_timeoutTimer.hasExpired()) {
@@ -890,7 +856,7 @@ void CFM::relayingRFWaitStateDuplex(bool validSignal)
     m_rssiAccum = 0U;
     m_rssiCount = 0U;
 
-    resetRXFilter();
+    m_rfRXFilter.reset();
 
     m_ackDelayTimer.stop();
   } else {
@@ -937,8 +903,7 @@ void CFM::relayingRFWaitStateSimplex(bool validSignal)
       m_state = FM_STATE::LISTENING;
       getSerial().writeFMStatus(static_cast<uint8_t>(m_state));
 
-      if (m_rxFilter)
-        m_rxFilter->reset();
+      m_rfRXFilter.reset();
 
       m_ackDelayTimer.stop();
       m_timeoutTimer.stop();
@@ -965,7 +930,7 @@ void CFM::kerchunkExtStateDuplex(bool validSignal)
     m_state = FM_STATE::LISTENING;
     getSerial().writeFMStatus(static_cast<uint8_t>(m_state));
 
-    resetTXFilter();
+    m_rfTXFilter.reset();
 
     m_kerchunkTimer.stop();
     m_timeoutTimer.stop();
@@ -1072,7 +1037,7 @@ void CFM::relayingExtWaitStateSimplex(bool validSignal)
       m_state = FM_STATE::LISTENING;
       getSerial().writeFMStatus(static_cast<uint8_t>(m_state));
 
-      resetTXFilter();
+      m_rfTXFilter.reset();
 
       m_ackDelayTimer.stop();
       m_timeoutTimer.stop();
@@ -1091,7 +1056,7 @@ void CFM::hangStateDuplex(bool validRFSignal, bool validExtSignal)
     m_rssiAccum = 0U;
     m_rssiCount = 0U;
 
-    resetRXFilter();
+    m_rfRXFilter.reset();
 
     LogMessage("FM stop ACK");
     m_rfAck.stop();
@@ -1114,8 +1079,8 @@ void CFM::hangStateDuplex(bool validRFSignal, bool validExtSignal)
 
       m_hangTimer.stop();
 
-      resetRXFilter();
-      resetTXFilter();
+      m_rfRXFilter.reset();
+      m_rfTXFilter.reset();
 
       if (m_callsignAtEnd)
         sendCallsign();
@@ -1205,7 +1170,7 @@ void CFM::timeoutRFWaitStateSimplex(bool validSignal)
       m_state = FM_STATE::LISTENING;
       getSerial().writeFMStatus(static_cast<uint8_t>(m_state));
 
-      resetRXFilter();
+      m_rfRXFilter.reset();
 
       m_ackDelayTimer.stop();
       m_timeoutTimer.stop();
@@ -1284,7 +1249,7 @@ void CFM::timeoutExtWaitStateSimplex(bool validSignal)
       m_state = FM_STATE::LISTENING;
       getSerial().writeFMStatus(static_cast<uint8_t>(m_state));
 
-      resetTXFilter();
+      m_rfTXFilter.reset();
 
       m_ackDelayTimer.stop();
       m_timeoutTimer.stop();
@@ -1329,7 +1294,7 @@ void CFM::linkStateMachine(bool validRFSignal, bool validExtSignal)
       m_state = FM_STATE::LISTENING;
       getSerial().writeFMStatus(static_cast<uint8_t>(m_state));
 
-      resetRXFilter();
+      m_rfRXFilter.reset();
     }
 
     m_rfSignal = false;
@@ -1356,7 +1321,7 @@ void CFM::linkStateMachine(bool validRFSignal, bool validExtSignal)
         LogMessage("FM: state to LISTENING");
         m_state = FM_STATE::LISTENING;
         getSerial().writeFMStatus(static_cast<uint8_t>(m_state));
-        resetTXFilter();
+        m_rfTXFilter.reset();
       }
 
       m_needReverse = true;
@@ -1417,27 +1382,6 @@ void CFM::insertSilence(uint16_t ms)
       const q15_t empty = 0;
       m_outputRFRB.addData(empty);
   }
-}
-
-float CFM::applyRXFilter(float input) {
-  return m_rxFilter ? m_rxFilter->filter(input) : input;
-}
-
-float CFM::applyTXFilter(float input) {
-  if (m_txFilter)
-    return m_txFilter->filter(input);
-  else
-    return input * 3;
-}
-
-void CFM::resetRXFilter() {
-  if (m_rxFilter)
-    m_rxFilter->reset();
-}
-
-void CFM::resetTXFilter() {
-  if (m_txFilter)
-    m_txFilter->reset();
 }
 
 #endif

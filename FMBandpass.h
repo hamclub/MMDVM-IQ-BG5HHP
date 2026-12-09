@@ -25,11 +25,15 @@
 #define  FMBandpass_H
 
 #include "FMDirectForm1.h"
+#include "BiquadCascadeFilter.h"
 
 // 3rd order Cheby Filter 300 to 2700Hz, 0.2dB passband ripple, sampling rate 24kHz
 class CFMBandpass {
 public:
   CFMBandpass();
+  ~CFMBandpass();
+
+  void init(float gain);
 
   void reset();
 
@@ -39,6 +43,8 @@ private:
   CFMDirectFormI m_stage1;
   CFMDirectFormI m_stage2;
   CFMDirectFormI m_stage3;
+
+  CBiquadCascadeFilter *m_biquadFilter;
 };
 
 #endif

@@ -58,7 +58,6 @@ enum class FM_STATE : uint8_t {
 class CFM : public IOHolder {
 public:
   CFM();
-  ~CFM();
 
   void samples(q15_t* samples, const uint16_t* rssi, uint8_t length);
 
@@ -99,10 +98,8 @@ private:
   CFMTimer             m_reverseTimer;
   CFMTimer             m_extGapTimer;   // debounce for link-mode ext-audio underrun, see linkStateMachine()
   bool                 m_needReverse;
-  CBiquadCascadeFilter *m_rxFilter;
-  CBiquadCascadeFilter *m_txFilter;
-  // CFMBandpass          m_filter;
-  // CFMBandpass          m_dsFilter; // anti-alias filter for the downsampler
+  CFMBandpass          m_rfTXFilter;    // RF TX low-pass/anti-alias filter for the upsampler with additional gain
+  CFMBandpass          m_rfRXFilter;    // RF RX low-pass/anti-alias filter for the downsampler
   CFMBlanking          m_blanking;
   uint8_t              m_accessMode;
   bool                 m_linkMode;
@@ -159,12 +156,6 @@ private:
 
   void insertDelay(uint16_t ms);
   void insertSilence(uint16_t ms);
-
-  float applyRXFilter(float input);
-  float applyTXFilter(float input);
-
-  void resetRXFilter();
-  void resetTXFilter();
 };
 
 #endif
